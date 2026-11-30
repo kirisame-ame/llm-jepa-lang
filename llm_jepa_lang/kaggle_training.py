@@ -46,7 +46,7 @@ def build_qwen3_lora_model(
         predictor_token_id = tokenizer.convert_tokens_to_ids(predictor_token)
 
     compute_dtype = (
-        torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
     )
     model = Qwen3_5ForCausalLM.from_pretrained(
         model_name,
@@ -119,6 +119,8 @@ def collate_batch(
 
 class JEPATrainer(Trainer):
     """Add cosine distance between the source PRED state and target-view state."""
+
+    loss_is_scaled_for_ga = False
 
     def __init__(self, *args, lbd: float = 0.1, **kwargs):
         self.lbd = lbd
