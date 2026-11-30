@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-jepa-lang"
+version = "0.1.0"
+description = "Shared utilities for Indonesian-English LLM-JEPA experiments"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+include = ["llm_jepa_lang*"]
