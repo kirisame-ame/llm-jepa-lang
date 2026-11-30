@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 import unittest
@@ -12,6 +13,27 @@ NOTEBOOKS = (
 REPO_PIN = re.compile(
     r"git\+https://github\.com/kirisame-ame/llm-jepa-lang\.git@([0-9a-f]{40})"
 )
+
+
+TRANSFORMERS_VERSION = "5.24.1"
+NOTEBOOK_TRAINING_ARGUMENTS = {
+    "output_dir", "num_train_epochs", "max_steps", "per_device_train_batch_size",
+    "per_device_eval_batch_size", "gradient_accumulation_steps", "learning_rate",
+    "warmup_steps", "weight_decay", "logging_steps", "eval_strategy", "eval_steps",
+    "save_strategy", "save_steps", "save_total_limit", "load_best_model_at_end",
+    "metric_for_best_model", "greater_is_better", "fp16", "bf16",
+    "gradient_checkpointing", "prediction_loss_only", "dataloader_num_workers",
+    "remove_unused_columns", "report_to", "seed", "data_seed",
+}
+FINETUNE_TRAINING_ARGUMENTS = {
+    "output_dir", "per_device_train_batch_size", "per_device_eval_batch_size",
+    "gradient_accumulation_steps", "learning_rate", "num_train_epochs",
+    "eval_strategy", "eval_steps", "save_strategy", "save_steps", "save_total_limit",
+    "logging_steps", "fp16", "bf16", "gradient_checkpointing", "dataloader_drop_last",
+    "dataloader_num_workers", "ddp_find_unused_parameters", "ddp_backend", "fsdp",
+    "fsdp_config", "report_to", "remove_unused_columns", "load_best_model_at_end",
+    "tf32", "seed", "data_seed",
+}
 
 
 class KaggleNotebookTests(unittest.TestCase):
@@ -70,6 +92,46 @@ class KaggleNotebookTests(unittest.TestCase):
                 revisions.add(pins[0])
 
         self.assertEqual(len(revisions), 1)
+
+    def test_training_arguments_match_transformers_5241_audit(self):
+        requirements = (NOTEBOOK_DIR.parent / "requirements-kaggle.txt").read_text()
+        self.assertIn(f"transformers=={TRANSFORMERS_VERSION}", requirements)
+
+        for filename in NOTEBOOKS:
+            notebook = json.loads((NOTEBOOK_DIR / filename).read_text(encoding="utf-8"))
+            parsed_cells = []
+            all_code = []
+            for cell in notebook["cells"]:
+                if cell["cell_type"] != "code":
+                    continue
+                source = cell["source"]
+                if isinstance(source, list):
+                    source = "".join(source)
+                all_code.append(source)
+                if not source.lstrip().startswith("%"):
+                    parsed_cells.append(source)
+            self.assertIn(f'"transformers=={TRANSFORMERS_VERSION}"', "\n".join(all_code))
+            module = ast.parse("\n".join(parsed_cells))
+            calls = [
+                node for node in ast.walk(module)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "TrainingArguments"
+            ]
+            self.assertEqual(len(calls), 1, filename)
+            actual = {keyword.arg for keyword in calls[0].keywords if keyword.arg}
+            self.assertEqual(actual, NOTEBOOK_TRAINING_ARGUMENTS, filename)
+
+        module = ast.parse((NOTEBOOK_DIR.parent / "finetune.py").read_text())
+        calls = [
+            node for node in ast.walk(module)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "TrainingArguments"
+        ]
+        self.assertEqual(len(calls), 1)
+        actual = {keyword.arg for keyword in calls[0].keywords if keyword.arg}
+        self.assertEqual(actual, FINETUNE_TRAINING_ARGUMENTS)
 
     def test_submission_folders_match_canonical_notebooks(self):
         for folder, canonical in (

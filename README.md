@@ -61,7 +61,7 @@ The Kaggle notebooks share the importable `llm_jepa_lang` package for Global-MML
 
 The package lives in `llm_jepa_lang/global_mmlu.py`, `llm_jepa_lang/tokenization.py`, and `llm_jepa_lang/kaggle_training.py`. `notebooks/prepare_kaggle_runs.py` configures private Kaggle CLI folders and can update the package pin with `--repo-revision <full-commit-sha>`. Its defaults are 1,000 optimizer steps, 500-step validation/checkpoints, and the `NvidiaTeslaT4` accelerator. Push the source commit before running the notebooks so Kaggle can install it from GitHub.
 
-For the command-line trainer, install `requirements-kaggle.txt`. Use `--unmask_assistant_special_tokens` with this dataset so labels start at the assistant response, and `--use_default_data_collator` so custom masked labels are preserved. Example JEPA run:
+For the command-line trainer, install `requirements-kaggle.txt`, which pins Transformers 5.24.1 to match the notebooks. In this API, `warmup_steps=0.03` means a 3% warmup. Use `--unmask_assistant_special_tokens` with this dataset so labels start at the assistant response, and `--use_default_data_collator` so custom masked labels are preserved. Example JEPA run:
 
 ```bash
 python finetune.py \

@@ -1010,7 +1010,6 @@ def main():
         os.makedirs(output_dir, exist_ok=True)
     training_args = TrainingArguments(
         output_dir=output_dir,
-        overwrite_output_dir=True,
         
         # Training parameters
         per_device_train_batch_size=args.batch_size,
@@ -1029,7 +1028,6 @@ def main():
         save_total_limit=args.num_epochs * 4,
 
         # Logging
-        logging_dir=f"{args.output_dir}/logs",
         logging_steps=args.eval_steps,
         
         # Optimization - key changes for stability

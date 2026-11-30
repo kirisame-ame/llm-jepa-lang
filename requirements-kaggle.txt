@@ -1,4 +1,4 @@
-transformers>=5.12,<6
+transformers==5.24.1
 datasets>=4
 accelerate>=1.6
 peft>=0.17
