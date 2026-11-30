@@ -74,16 +74,33 @@ def encode_record(
             enable_thinking=False,
         )
     )
+    predictor_token_id = tokenizer.convert_tokens_to_ids(predictor_token)
+    try:
+        predictor_position = len(source_ids) - 1 - source_ids[::-1].index(
+            predictor_token_id
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"The source JEPA view for {record['sample_id']} does not contain "
+            f"predictor token {predictor_token!r}."
+        ) from error
+    source_ids = source_ids[: predictor_position + 1]
+
+    try:
+        target_end_position = len(target_ids) - 1 - target_ids[::-1].index(
+            tokenizer.eos_token_id
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"The target JEPA view for {record['sample_id']} has no chat end token."
+        ) from error
+    target_ids = target_ids[:target_end_position]
+
     if not source_ids or not target_ids:
         raise ValueError(f"Empty JEPA view for sample {record['sample_id']}.")
     if len(source_ids) > max_length or len(target_ids) > max_length:
         raise ValueError(
             f"JEPA view for {record['sample_id']} exceeds max_length={max_length}."
-        )
-    predictor_token_id = tokenizer.convert_tokens_to_ids(predictor_token)
-    if source_ids[-2] != predictor_token_id:
-        raise ValueError(
-            "The source view must end with the predictor token, then the chat end token."
         )
     item.update(
         {

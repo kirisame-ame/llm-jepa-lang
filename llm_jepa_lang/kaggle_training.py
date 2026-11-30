@@ -152,7 +152,8 @@ class JEPATrainer(Trainer):
             use_cache=False,
         )
         hidden = outputs.hidden_states[-1]
-        positions = attention_mask.sum(dim=1) - 2
+        # JEPA views are trimmed to end exactly at PRED/content, before chat markers.
+        positions = attention_mask.sum(dim=1) - 1
         batch_indices = torch.arange(batch_size, device=hidden.device)
         source_vectors = hidden[
             batch_size + batch_indices, positions[batch_size : 2 * batch_size]
