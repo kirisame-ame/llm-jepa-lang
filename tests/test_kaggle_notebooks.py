@@ -135,6 +135,12 @@ class KaggleNotebookTests(unittest.TestCase):
         actual = {keyword.arg for keyword in calls[0].keywords if keyword.arg}
         self.assertEqual(actual, FINETUNE_TRAINING_ARGUMENTS)
 
+    def test_shared_qwen_loader_uses_one_current_cuda_device(self):
+        source = (NOTEBOOK_DIR.parent / "llm_jepa_lang" / "kaggle_training.py").read_text()
+        self.assertIn("device_index = torch.cuda.current_device()", source)
+        self.assertIn('device_map={"": device_index}', source)
+        self.assertNotIn('device_map="auto"', source)
+
     def test_submission_folders_match_canonical_notebooks(self):
         for folder, canonical in (
             ("submit_llm_jepa_lora", NOTEBOOKS[0]),

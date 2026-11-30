@@ -26,6 +26,10 @@ def build_qwen3_lora_model(
     lora_dropout: float = 0.1,
 ):
     """Load Qwen3.5-0.8B with the shared LoRA setup used by both experiments."""
+    if not torch.cuda.is_available():
+        raise RuntimeError("Qwen3.5 LoRA training requires a CUDA device.")
+    device_index = torch.cuda.current_device()
+
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     tokenizer.padding_side = "right"
     if tokenizer.pad_token is None:
@@ -47,7 +51,7 @@ def build_qwen3_lora_model(
     model = Qwen3_5ForCausalLM.from_pretrained(
         model_name,
         dtype=compute_dtype,
-        device_map="auto",
+        device_map={"": device_index},
         attn_implementation="sdpa",
     )
     model.config.use_cache = False
