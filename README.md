@@ -54,7 +54,7 @@ The current English and Indonesian test splits align on 14,042 sample IDs; `dev`
 python prepare_global_mmlu.py --output-dir data/global_mmlu_id_en
 ```
 
-The Kaggle notebooks share the importable `llm_jepa_lang` package for Global-MMLU pairing, chat-template tokenization, LoRA model setup, JEPA loss, batch collation, and choice-accuracy evaluation. Both notebooks pin the package to commit `4949d0b0b776cbbefc517fed7cdd8fde711d9c4b` from this repository, so they use the same tested code:
+The Kaggle notebooks share the importable `llm_jepa_lang` package for Global-MMLU pairing, chat-template tokenization, LoRA model setup, JEPA loss, batch collation, and choice-accuracy evaluation. Both notebooks pin the package to commit `25e2a337c68a3344ebad28cf2414e0498665bbfa` from this repository, so they use the same tested code:
 
 * `notebooks/kaggle_llm_jepa_lora_global_mmlu.ipynb`
 * `notebooks/kaggle_baseline_lora_global_mmlu.ipynb`
