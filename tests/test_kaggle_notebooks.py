@@ -95,6 +95,20 @@ class KaggleNotebookTests(unittest.TestCase):
 
         self.assertEqual(len(revisions), 1)
 
+    def test_notebooks_restrict_cuda_before_importing_torch(self):
+        for filename in NOTEBOOKS:
+            with self.subTest(notebook=filename):
+                notebook = json.loads((NOTEBOOK_DIR / filename).read_text(encoding="utf-8"))
+                code = "\n".join(
+                    cell["source"]
+                    for cell in notebook["cells"]
+                    if cell["cell_type"] == "code"
+                )
+                visibility_assignment = 'os.environ["CUDA_VISIBLE_DEVICES"]'
+                self.assertIn(visibility_assignment, code)
+                self.assertLess(code.index(visibility_assignment), code.index("import torch"))
+                self.assertIn("torch.cuda.device_count() != 1", code)
+
     def test_training_arguments_match_transformers_5241_audit(self):
         requirements = (NOTEBOOK_DIR.parent / "requirements-kaggle.txt").read_text()
         self.assertIn(f"transformers=={TRANSFORMERS_VERSION}", requirements)
