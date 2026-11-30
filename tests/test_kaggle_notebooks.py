@@ -37,6 +37,7 @@ class KaggleNotebookTests(unittest.TestCase):
                     if cell["cell_type"] == "code"
                 )
                 self.assertIn("MAX_STEPS = 1000", code)
+                self.assertNotIn("overwrite_output_dir=", code)
                 self.assertIn("MAX_LENGTH = 2048", code)
                 self.assertIn("max_steps=MAX_STEPS", code)
                 self.assertIn("eval_steps=500", code)
