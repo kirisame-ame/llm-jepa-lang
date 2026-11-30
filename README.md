@@ -42,6 +42,42 @@ Similarly, we provide `finetune8bh200.py` and `run8bh200.sh` for training modesl
 
 Use `--lora` and `--lora_rank <N>` to enable LoRA fine-tuning for LLM-JEPA.
 
+## Indonesian-English transfer with Global-MMLU
+
+`prepare_global_mmlu.py` pairs the English and Indonesian rows by `sample_id` and writes both transfer directions. Each row contains a question and four answer choices; Global-MMLU does not provide a passage field. The JEPA fields `jepa_text` and `jepa_target` hold the matching question-and-choice prompts in the source and translated language. A pair is rejected if its answer letters disagree.
+
+Global-MMLU exposes `dev` and `test` but no `train` split. By default the data builder uses `test` as the training pool and `dev` for validation. Do not report the repurposed `test` examples as a held-out Global-MMLU score; use Belebele as the separate benchmark.
+
+The current English and Indonesian test splits align on 14,042 sample IDs; `dev` aligns on 285. The builder emits both directions, for 28,084 training examples and 570 validation examples.
+
+```bash
+python prepare_global_mmlu.py --output-dir data/global_mmlu_id_en
+```
+
+The Kaggle notebooks share the importable `llm_jepa_lang` package for Global-MMLU pairing, chat-template tokenization, LoRA model setup, JEPA loss, batch collation, and choice-accuracy evaluation. Both notebooks pin the package to commit `bbacfcc10df04519673da261d69a41e15df23222` from this repository, so they use the same tested code:
+
+* `notebooks/kaggle_llm_jepa_lora_global_mmlu.ipynb`
+* `notebooks/kaggle_baseline_lora_global_mmlu.ipynb`
+
+The package lives in `llm_jepa_lang/global_mmlu.py`, `llm_jepa_lang/tokenization.py`, and `llm_jepa_lang/kaggle_training.py`. `notebooks/prepare_kaggle_runs.py` configures private Kaggle CLI folders and can update the package pin with `--repo-revision <full-commit-sha>`. Its defaults are 1,000 optimizer steps, 500-step validation/checkpoints, and the `NvidiaTeslaT4` accelerator. Push the source commit before running the notebooks so Kaggle can install it from GitHub.
+
+For the command-line trainer, install `requirements-kaggle.txt`. Use `--unmask_assistant_special_tokens` with this dataset so labels start at the assistant response, and `--use_default_data_collator` so custom masked labels are preserved. Example JEPA run:
+
+```bash
+python finetune.py \
+  --train_file data/global_mmlu_id_en/train.jsonl \
+  --eval_file data/global_mmlu_id_en/validation.jsonl \
+  --model_name Qwen/Qwen3.5-0.8B \
+  --lora --lora_rank 16 --save_lora_adapter \
+  --predictors 1 --last_token -2 --lbd 0.1 \
+  --unmask_assistant_special_tokens --use_default_data_collator \
+  --max_length 2048 --batch_size 1 --grad_accum 16 \
+  --eval_steps 500 --num_epochs 3 \
+  --output_dir outputs/global_mmlu_jepa_lora
+```
+
+Use `--regular` and omit `--predictors` for the normal LoRA baseline.
+
 ## Pretraining
 
 Use `--pretrain` to start from randomly initialized weights.

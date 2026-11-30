@@ -6,6 +6,7 @@ import math
 import os
 # import re
 import time
+import inspect
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -71,6 +72,7 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
     
     def tokenize_conversations(examples):
         """Tokenize conversations and mask input tokens properly"""
+        chat_template_kwargs = {"enable_thinking": False} if "qwen3.5" in model_name.lower() else {}
         input_ids_list = []
         labels_list = []
         attention_mask_list = []
@@ -94,6 +96,7 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
                     full_messages,
                     tokenize=False,
                     add_generation_prompt=False,
+                    **chat_template_kwargs,
                 )
             
             # Tokenize the formatted conversation with padding to max_length
@@ -112,7 +115,7 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
             # Create labels with proper masking
             if train_all:
                 labels = create_labels_for_all(input_ids, attention_mask)
-            elif unmask_assistant_special_tokens:
+            elif unmask_assistant_special_tokens or ("jepa_text" in examples and "jepa_target" in examples):
                 labels = create_labels_with_masked_prompt(messages, tokenizer, input_ids, attention_mask)
             else:
                 labels = create_masked_labels(messages, tokenizer, input_ids, attention_mask)
@@ -126,6 +129,8 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
                 if debug == 8:
                     print(json.dumps(messages, indent=2))
                     print(json.dumps(user_messages, indent=2))
+            elif "jepa_text" in examples and "jepa_target" in examples:
+                user_messages = [{"role": "user", "content": examples["jepa_text"][msg_idx]}]
             else:
                 if reverse_pred:
                     user_messages = get_assistant_messages(model_name, data_file, messages)
@@ -145,6 +150,7 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
                     user_messages,
                     tokenize=False,
                     add_generation_prompt=False,
+                    **chat_template_kwargs,
                 )
             tokenized_user = tokenizer(
                 formatted_chat_user,
@@ -163,6 +169,8 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
                 if debug == 8:
                     print(json.dumps(assistant_messages, indent=2))
                     exit(0)
+            elif "jepa_text" in examples and "jepa_target" in examples:
+                assistant_messages = [{"role": "user", "content": examples["jepa_target"][msg_idx]}]
             else:
                 if reverse_pred:
                     assistant_messages = get_user_messages(model_name, messages)
@@ -175,6 +183,7 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
                     assistant_messages,
                     tokenize=False,
                     add_generation_prompt=False,
+                    **chat_template_kwargs,
                 )
             tokenized_assistant = tokenizer(
                 formatted_chat_assistant,
@@ -294,12 +303,32 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
         assert tokenizer.padding_side == "right", "This function assumes right side padding"
 
         if plain:
-            prompt = tokenizer(messages[1]["content"] + "<|perception|>", add_special_tokens=False)['input_ids']
+            prompt_ids = tokenizer(
+                messages[1]["content"] + "<|perception|>", add_special_tokens=False
+            )["input_ids"]
         else:
-            prompt = tokenizer.apply_chat_template(messages[:-1], add_generation_prompt=True)
+            chat_template_kwargs = (
+                {"enable_thinking": False}
+                if "qwen3.5" in getattr(tokenizer, "name_or_path", "").lower()
+                else {}
+            )
+            prompt_ids = tokenizer.apply_chat_template(
+                messages[:-1],
+                tokenize=True,
+                add_generation_prompt=True,
+                **chat_template_kwargs,
+            )
+            if hasattr(prompt_ids, "input_ids"):
+                prompt_ids = prompt_ids.input_ids
+            elif isinstance(prompt_ids, dict):
+                prompt_ids = prompt_ids["input_ids"]
+        if isinstance(prompt_ids, torch.Tensor):
+            prompt_ids = prompt_ids.tolist()
+        if prompt_ids and isinstance(prompt_ids[0], list):
+            prompt_ids = prompt_ids[0]
 
         labels = [label if unmasked else -100 for label, unmasked in zip(input_ids, attention_mask)]
-        labels[:len(prompt)] = [-100] * len(prompt)
+        labels[:len(prompt_ids)] = [-100] * len(prompt_ids)
 
         if debug == 4 and torch.cuda.current_device() == 0:
             print("Ids:", tokenizer.decode(input_ids))
@@ -417,7 +446,8 @@ def load_and_prepare_dataset(data_file, tokenizer, model_name,
 #         tokenizer.chat_template = llama_3_2_chat_template
 
 
-def setup_model_and_tokenizer(model_name, use_lora=True, lora_rank=16, pretrain=False, debug=0, seed=None):
+def setup_model_and_tokenizer(model_name, use_lora=True, lora_rank=16, pretrain=False, debug=0, seed=None,
+                              predictors=0):
     """Setup model and tokenizer with optional LoRA"""
     
     # Load tokenizer
@@ -427,6 +457,8 @@ def setup_model_and_tokenizer(model_name, use_lora=True, lora_rank=16, pretrain=
     else:
         tokenizer = AutoTokenizer.from_pretrained(model_name)
         assert tokenizer.chat_template is not None, f"{model_name} does not have chat template."
+
+    tokenizer.padding_side = "right"
     
     # use_llama_3_2_chat_template(tokenizer)
     
@@ -436,10 +468,11 @@ def setup_model_and_tokenizer(model_name, use_lora=True, lora_rank=16, pretrain=
         if torch.cuda.current_device() == 0:
             print("Added <|startoftext|> token")
 
-    special_tokens = ["<|predictor_1|>", "<|predictor_2|>", "<|predictor_3|>", "<|predictor_4|>", "<|predictor_5|>",
-                      "<|predictor_6|>", "<|predictor_7|>", "<|predictor_8|>", "<|predictor_9|>", "<|predictor_10|>",
-                      "<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>", "<|perception|>"]
-    new_tokens = [token for token in special_tokens if token not in tokenizer.vocab]
+    special_tokens = [f"<|predictor_{index}|>" for index in range(1, predictors + 1)]
+    if "meta-llama/llama-3" in model_name.lower():
+        special_tokens.extend(["<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>", "<|perception|>"])
+    tokenizer_vocab = tokenizer.get_vocab()
+    new_tokens = [token for token in special_tokens if token not in tokenizer_vocab]
     
     if new_tokens:
         tokenizer.add_special_tokens({"additional_special_tokens": new_tokens})
@@ -460,6 +493,9 @@ def setup_model_and_tokenizer(model_name, use_lora=True, lora_rank=16, pretrain=
             # For multi-GPU with torchrun, don't use device_map
             device_map = None
     
+    use_bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+    model_dtype = torch.bfloat16 if use_bf16 else (torch.float16 if torch.cuda.is_available() else torch.float32)
+
     if pretrain:
         if seed is not None:
             torch.manual_seed(seed)
@@ -483,7 +519,7 @@ def setup_model_and_tokenizer(model_name, use_lora=True, lora_rank=16, pretrain=
     else:
         model = AutoModelForCausalLM.from_pretrained(
             model_name,
-            torch_dtype=torch.bfloat16,
+            torch_dtype=model_dtype,
             device_map=device_map,
             trust_remote_code=True,
             # Add these for better multi-GPU stability
@@ -491,22 +527,36 @@ def setup_model_and_tokenizer(model_name, use_lora=True, lora_rank=16, pretrain=
             use_cache=False,  # Disable KV cache for training
         )
 
-    if new_tokens:
-        model.resize_token_embeddings(len(tokenizer))
-    
-    # Resize embeddings if we added new tokens
-    if new_tokens:
+    # Keep model vocab padding while expanding for newly added special tokens.
+    if len(tokenizer) > model.get_input_embeddings().num_embeddings:
         model.resize_token_embeddings(len(tokenizer))
     
     # Setup LoRA if requested
     if use_lora:
+        target_modules = "all-linear" if "qwen3.5" in model_name.lower() else [
+            "q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"
+        ]
+        lora_kwargs = {}
+        if predictors > 0:
+            embedding_module = model.get_input_embeddings()
+            embedding_name = next(
+                (name for name, module in model.named_modules() if module is embedding_module), None
+            )
+            if embedding_name is None:
+                raise RuntimeError("Could not identify the input embedding module for the JEPA predictor token.")
+            predictor_token_ids = [
+                tokenizer.convert_tokens_to_ids(f"<|predictor_{index}|>")
+                for index in range(1, predictors + 1)
+            ]
+            lora_kwargs["trainable_token_indices"] = {embedding_name: predictor_token_ids}
         lora_config = LoraConfig(
             task_type=TaskType.CAUSAL_LM,
             inference_mode=False,
             r=lora_rank,
             lora_alpha=lora_rank * 2,
             lora_dropout=0.1,
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+            target_modules=target_modules,
+            **lora_kwargs,
         )
         model = get_peft_model(model, lora_config)
         model.enable_input_require_grads()
@@ -791,6 +841,7 @@ def main():
     parser.add_argument("--num_epochs", type=int, default=3, help="Number of training epochs")
     parser.add_argument("--eval_steps", type=int, default=10, help="Evaluation steps")
     parser.add_argument("--lora", action="store_true", help="Enable LoRA (default: full fine-tuning)")
+    parser.add_argument("--save_lora_adapter", action="store_true", help="Save PEFT adapter without merging into full model weights.")
     parser.add_argument("--lora_rank", type=int, default=16, help="LoRA rank. Default: 16.")
     parser.add_argument("--eval_split", type=float, default=0.2, help="Evaluation split ratio (if using single data file)")
     parser.add_argument("--split_seed", type=int, default=42, help="Random seed for train/eval split")
@@ -859,7 +910,7 @@ def main():
         print("\n1. Loading model and tokenizer...")
     model, tokenizer = setup_model_and_tokenizer(
         args.model_name, use_lora=args.lora, lora_rank=args.lora_rank, pretrain=args.pretrain,
-        debug=args.debug, seed=args.finetune_seed)
+        debug=args.debug, seed=args.finetune_seed, predictors=args.predictors)
     
     # Load and prepare dataset
     if torch.cuda.current_device() == 0:
@@ -882,7 +933,7 @@ def main():
                 print(f"Loading evaluation data from {args.eval_file}")
             eval_dataset = load_and_prepare_dataset(
                 args.eval_file, tokenizer, args.model_name,
-                args.max_length, regular=args.regular,
+                args.max_length, predictors=args.predictors, regular=args.regular,
                 debug=args.debug, train_all=args.train_all, plain=args.plain,
                 front_pred=args.front_pred, reverse_pred=args.reverse_pred,
                 unmask_assistant_special_tokens=args.unmask_assistant_special_tokens
@@ -936,6 +987,7 @@ def main():
     
     # Training arguments - optimized for multi-GPU stability
     eval_steps = args.eval_steps if not args.pretrain else args.eval_steps * 20
+    eval_steps = max(1, eval_steps)
     save_steps = len(train_dataset) // (world_size * args.batch_size * args.grad_accum)
     if args.same_flop:
         if args.jepa_ratio > 0.0:
@@ -949,6 +1001,9 @@ def main():
             args.num_epochs = int(math.ceil(args.num_epochs / 3))
         if torch.cuda.current_device() == 0:
             print(f">>>>> --same_flop is active: Save checkpoint every: {save_steps} steps, run {args.num_epochs} epochs")
+    save_steps = max(1, save_steps)
+    if eval_dataset:
+        save_steps = max(1, eval_steps)
     output_dir = os.path.abspath(args.output_dir)
     if torch.cuda.current_device() == 0:
         shutil.rmtree(output_dir, ignore_errors=True)
@@ -965,8 +1020,8 @@ def main():
         num_train_epochs=args.num_epochs,
         
         # Evaluation
-        eval_strategy="no",  # "steps" if eval_dataset else "no",
-        # eval_steps=eval_steps,
+        eval_strategy="steps" if eval_dataset else "no",
+        eval_steps=eval_steps if eval_dataset else None,
         
         # Saving
         save_strategy="steps",
@@ -978,8 +1033,8 @@ def main():
         logging_steps=args.eval_steps,
         
         # Optimization - key changes for stability
-        fp16=False,
-        bf16=True,
+        fp16=torch.cuda.is_available() and not torch.cuda.is_bf16_supported(),
+        bf16=torch.cuda.is_available() and torch.cuda.is_bf16_supported(),
         gradient_checkpointing=True,  # Enable for memory efficiency
         dataloader_drop_last=True,   # Drop last incomplete batch
         
@@ -1010,6 +1065,12 @@ def main():
     flop_callback = ProfilerFLOPCallback()
 
     # Initialize trainer
+    processing_class_kwargs = (
+        {"processing_class": tokenizer}
+        if "processing_class" in inspect.signature(Trainer.__init__).parameters
+        else {"tokenizer": tokenizer}
+    )
+
     if args.regular:
         if torch.cuda.current_device() == 0:
             print("\n3. Initializing regular trainer...")
@@ -1018,9 +1079,9 @@ def main():
             args=training_args,
             train_dataset=train_dataset,
             eval_dataset=eval_dataset,
-            tokenizer=tokenizer,
             data_collator=data_collator,
             callbacks=[flop_callback] if args.track_flop else [],
+            **processing_class_kwargs,
         )
     else:
         if torch.cuda.current_device() == 0:
@@ -1030,7 +1091,6 @@ def main():
             args=training_args,
             train_dataset=train_dataset,
             eval_dataset=eval_dataset,
-            tokenizer=tokenizer,
             data_collator=data_collator,
             callbacks=[flop_callback] if args.track_flop else [],
             lbd=args.lbd,
@@ -1042,6 +1102,7 @@ def main():
             jepa_mse=args.jepa_mse,
             infonce=args.infonce,
             jepa_ratio=args.jepa_ratio,
+            **processing_class_kwargs,
         )
     
     if torch.cuda.current_device() == 0 and args.lora:
@@ -1078,7 +1139,8 @@ def main():
     def save_model(model):
         if torch.cuda.current_device() == 0:
             if args.lora:
-                model = model.merge_and_unload()
+                if not args.save_lora_adapter:
+                    model = model.merge_and_unload()
                 model.save_pretrained(output_dir)
                 tokenizer.save_pretrained(output_dir)
             else:
