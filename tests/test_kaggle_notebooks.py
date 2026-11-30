@@ -74,6 +74,8 @@ class KaggleNotebookTests(unittest.TestCase):
                 self.assertIn("encode_record(", code)
                 self.assertIn("evaluate_choice_accuracy(", code)
                 self.assertIn("data_collator = partial(", code)
+                self.assertIn("data_collator=data_collator", code)
+                self.assertNotIn("data_collator=collate_batch", code)
                 self.assertIn(
                     'trainer_options = {"lbd": LBD} if USE_JEPA else {}', code
                 )
