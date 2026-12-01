@@ -49,53 +49,14 @@ def configure_notebook(
         if source.startswith("%pip install") and "%pip uninstall -y -q torchao" not in source:
             source = "%pip uninstall -y -q torchao\n" + source
 
-        if "NUM_EPOCHS = 3" in source and "MAX_LENGTH = " in source:
-            lines = source.splitlines()
-            max_length_line = next(
-                i for i, line in enumerate(lines) if line.startswith("MAX_LENGTH = ")
-            )
-            lines[max_length_line] = "MAX_LENGTH = 2048"
-            max_steps_line = next(
-                (i for i, line in enumerate(lines) if line.startswith("MAX_STEPS = ")),
-                None,
-            )
-            if max_steps_line is None:
-                lines.insert(max_length_line + 1, f"MAX_STEPS = {steps}")
-            else:
-                lines[max_steps_line] = f"MAX_STEPS = {steps}"
-            source = "\n".join(lines)
-            changed_config = True
-
-        if source.startswith("import json") and "OUTPUT_DIR = " in source:
-            lines = [
-                f'OUTPUT_DIR = "{output_dir}"'
-                if line.startswith("OUTPUT_DIR = ")
-                else line
-                for line in source.splitlines()
-            ]
-            source = "\n".join(lines)
-            changed_config = True
-
-        if "training_args = TrainingArguments(" in source:
-            lines = source.splitlines()
-            if not any("max_steps=MAX_STEPS" in line for line in lines):
-                epoch_line = next(
-                    i for i, line in enumerate(lines)
-                    if "num_train_epochs=NUM_EPOCHS," in line
-                )
-                lines.insert(epoch_line + 1, "    max_steps=MAX_STEPS,")
-            eval_indices = [
-                i for i, line in enumerate(lines) if line.strip().startswith("eval_steps=")
-            ]
-            save_indices = [
-                i for i, line in enumerate(lines) if line.strip().startswith("save_steps=")
-            ]
-            if eval_indices:
-                lines[eval_indices[0]] = f"    eval_steps={eval_steps},"
-            if save_indices:
-                lines[save_indices[0]] = f"    save_steps={eval_steps},"
-            source = "\n".join(lines)
-            changed_training = True
+        for key, value in (("MAX_STEPS", steps), ("EVAL_STEPS", eval_steps), ("OUTPUT_DIR", output_dir)):
+            pattern = rf'^{key} = overrides.pop\("{key}", .*\)$'
+            source, count = re.subn(pattern, f'{key} = overrides.pop("{key}", {json.dumps(value)})',
+                                    source, flags=re.MULTILINE)
+            if key == "MAX_STEPS" and count:
+                changed_config = True
+            if key == "EVAL_STEPS" and count:
+                changed_training = True
 
         cell["source"] = source
 

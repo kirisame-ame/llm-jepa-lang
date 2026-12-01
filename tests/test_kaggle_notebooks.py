@@ -58,11 +58,11 @@ class KaggleNotebookTests(unittest.TestCase):
                     for cell in notebook["cells"]
                     if cell["cell_type"] == "code"
                 )
-                self.assertIn("MAX_STEPS = 1000", code)
+                self.assertIn('MAX_STEPS = overrides.pop("MAX_STEPS",', code)
                 self.assertNotIn("overwrite_output_dir=", code)
-                self.assertIn("MAX_LENGTH = 2048", code)
+                self.assertIn('MAX_LENGTH = overrides.pop("MAX_LENGTH", 2048)', code)
                 self.assertIn("max_steps=MAX_STEPS", code)
-                self.assertIn("eval_steps=500", code)
+                self.assertIn("eval_steps=EVAL_STEPS", code)
                 self.assertIn(
                     "from llm_jepa_lang.global_mmlu import load_global_mmlu_records",
                     code,
