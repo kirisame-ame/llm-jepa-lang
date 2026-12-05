@@ -124,7 +124,32 @@ class JEPATrainer(Trainer):
 
     def __init__(self, *args, lbd: float = 0.1, **kwargs):
         self.lbd = lbd
+        self._loss_sums = {}
         super().__init__(*args, **kwargs)
+
+    def _take_loss_metrics(self, phase, prefix):
+        totals = self._loss_sums.pop(phase, None)
+        if totals is None:
+            return {}
+        lm, jepa, count = self.accelerator.reduce(totals, reduction="sum").tolist()
+        return {f"{prefix}lm_loss": lm / count, f"{prefix}jepa_loss": jepa / count}
+
+    def log(self, logs, *args, **kwargs):
+        if "loss" in logs:
+            logs = {**logs, **self._take_loss_metrics("train", "")}
+        return super().log(logs, *args, **kwargs)
+
+    def evaluation_loop(self, dataloader, description, prediction_loss_only=None,
+                        ignore_keys=None, metric_key_prefix="eval"):
+        self._loss_sums.pop("eval", None)
+        try:
+            output = super().evaluation_loop(
+                dataloader, description, prediction_loss_only, ignore_keys, metric_key_prefix
+            )
+            output.metrics.update(self._take_loss_metrics("eval", metric_key_prefix + "_"))
+            return output
+        finally:
+            self._loss_sums.pop("eval", None)
 
     def compute_loss(
         self, model, inputs, return_outputs=False, num_items_in_batch=None
@@ -170,6 +195,14 @@ class JEPATrainer(Trainer):
         jepa_loss = 1.0 - F.cosine_similarity(
             source_vectors, target_vectors, dim=-1
         ).mean()
+        # Accumulate detached batch means on-device, including every microbatch.
+        phase = "train" if model.training else "eval"
+        components = torch.stack((outputs.loss.detach().float(), jepa_loss.detach().float(),
+                                  outputs.loss.new_ones((), dtype=torch.float32))) * batch_size
+        if phase in self._loss_sums:
+            self._loss_sums[phase].add_(components)
+        else:
+            self._loss_sums[phase] = components
         total_loss = outputs.loss + self.lbd * jepa_loss
         return (total_loss, outputs) if return_outputs else total_loss
 
